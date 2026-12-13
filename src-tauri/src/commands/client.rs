@@ -359,17 +359,20 @@ pub fn client_free_space(dir: String) -> Option<u64> {
     client_manager::free_space(std::path::Path::new(&dir))
 }
 
-/// Pick the game folder. Starts at `start_in` when the caller has one, so the
-/// player lands next to their existing install rather than at the drive root.
+/// Pick a folder. Callers can supply a title and a starting directory.
 #[tauri::command]
 pub async fn client_pick_folder(
     start_in: Option<String>,
+    title: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<Option<String>, ErrorDto> {
     use tauri_plugin_dialog::DialogExt;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    let mut dialog = app.dialog().file().set_title("Select the game folder");
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title.as_deref().unwrap_or("Select the game folder"));
     if let Some(dir) = start_in.filter(|d| !d.is_empty()) {
         dialog = dialog.set_directory(dir);
     }
@@ -385,19 +388,22 @@ pub async fn client_pick_folder(
     })
 }
 
-/// The game folder the app already knows about, if the player has set one.
-/// `game_path` points at `MapleStory.exe`; the manager works on its folder.
+/// The configured game folder or the detected portable installation folder.
 #[tauri::command]
 pub async fn client_default_folder(
     state: tauri::State<'_, crate::models::app_state::AppState>,
 ) -> Result<Option<String>, ErrorDto> {
-    let game_path = state.config.read().await.game_path.clone();
-    if game_path.is_empty() {
-        return Ok(None);
-    }
-    Ok(std::path::Path::new(&game_path)
-        .parent()
-        .map(|p| p.to_string_lossy().to_string()))
+    let configured_path = state.config.read().await.game_path.clone();
+    let path = if configured_path.trim().is_empty() {
+        crate::services::game_env_service::resolve_game_path(&configured_path).ok()
+    } else {
+        Some(configured_path)
+    };
+    Ok(path.as_deref().and_then(|path| {
+        std::path::Path::new(path)
+            .parent()
+            .map(|dir| dir.to_string_lossy().into_owned())
+    }))
 }
 
 /// What version the install in `dir` reports for itself, compared against the
